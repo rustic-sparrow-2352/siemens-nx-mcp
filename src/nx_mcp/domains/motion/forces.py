@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, TypedDict
 
+from nx_mcp.core import evidence
 from nx_mcp.core.catalogue import tool
 from nx_mcp.core.errors import fail
 from nx_mcp.core.tx import Tx
@@ -324,9 +325,12 @@ def _contact(tx, mgr, name, touching, friction, out) -> None:
     with common.peek(tx, factory, element) as b:
         common.expect_name(b.Name, name)
         readback.expect(b.ContactType == kinds.CADToCADContact, "type")
-        if all(common.picked(s) is None for s in _selections(b)):
-            # NX 2606 opens a committed contact with both selections empty, although the
-            # solver uses them; the builder that made it was checked before the commit.
+        # NX 2606 opens a committed contact with both selections empty, although the solver
+        # uses them; the builder that made it was checked before the commit. NX 2406 reports
+        # them, so empty ones there mean the contact is wrong. Any other build is checked as
+        # strictly until it is measured (NX 2506 is not yet).
+        silent = evidence.build_key(tx.services.build) == "v2606"
+        if silent and all(common.picked(s) is None for s in _selections(b)):
             tx.warn("NX_UNVERIFIED", UNREAD.format(name=name))
         else:
             _expect_surfaces(b, touching)

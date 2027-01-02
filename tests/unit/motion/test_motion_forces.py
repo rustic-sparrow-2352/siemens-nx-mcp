@@ -3,6 +3,7 @@
 import pytest
 
 from tests.kit import run
+from tests.kit.kernel import services
 from tests.unit.motion.simulation_fakes import simulation_nx
 from tests.unit.motion.test_motion_bodies_joints import body, refused
 
@@ -151,15 +152,29 @@ def test_a_torque_against_the_ground_takes_no_base_point(nx):
     assert nx.mgr.VectorTorques[0].record.VObject.ReactionOrigin.Coordinates.X == 10
 
 
-def test_contact_stands_when_nx_does_not_report_the_saved_bodies(nx):
-    """NX 2606 opens a committed contact with both selections empty, yet solves with them."""
+def saves_no_bodies(nx, build):
+    """``build`` opens a committed contact with both selections empty."""
 
     def empty(record):
         record.FirstContactGeometryObject.Value = None
         record.SecondContactGeometryObject.Value = None
 
     nx.spoil["contact"] = empty
-    ok = add(nx, "contact", surfaces=[nx.lid.body_ref, nx.frame.body_ref])
+    services(nx).build = build
+    return add(nx, "contact", surfaces=[nx.lid.body_ref, nx.frame.body_ref])
+
+
+def test_contact_stands_on_nx_2606_which_does_not_report_the_saved_bodies(nx):
+    """NX 2606 opens a committed contact with both selections empty, yet solves with them."""
+    ok = saves_no_bodies(nx, "2606.1000")
     assert ok.ok, ok
     assert [w["code"] for w in ok.warnings] == ["NX_UNVERIFIED"]
     assert "stop at each other" in ok.warnings[0]["message"]
+
+
+@pytest.mark.parametrize("build", ["2406.9160", "2506.1000"])
+def test_contact_without_its_bodies_rolls_back_on_every_other_build(nx, build):
+    """NX 2406 reports the bodies, NX 2506 is not measured: empty selections are a failure."""
+    error = refused(saves_no_bodies(nx, build), "NX_VERIFICATION_FAILED", outcome="rolled_back")
+    assert error["details"]["check"] == "surfaces_0"
+    assert nx.mgr.BodyContacts == [] and nx.open == 0
