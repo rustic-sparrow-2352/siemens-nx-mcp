@@ -5,10 +5,13 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock
 
+import pytest
+
 from nx_mcp.core import catalogue
+from nx_mcp.domains.drawing import tables
 from tests.kit import run
 from tests.kit.kernel import services
-from tests.kit.objects import Object
+from tests.kit.objects import NXException, Object
 from tests.unit.drawing.fakes import drawing_nx, make_view
 
 
@@ -225,30 +228,69 @@ def test_update_annotations_rebuilds_automatic_bend_tables_and_detail_boundaries
     assert nx.last("DetailViewBuilder").commits == 1 and nx.live_builders == 0
 
 
-def test_an_appended_column_copies_an_existing_columns_settings():
-    # NX refuses the default column settings once ASME is loaded ("Invalid text line space
-    # factor"), so the new column starts from the first column's.
-    from nx_mcp.domains.drawing import tables
+class PartsListNX:
+    """A three-column parts list; ``refusal``: NX refuses a column made with its default
+    preferences with this error, before it makes anything (measured on NX 2406)."""
 
-    first = NS(DefaultString="$~C", IsKeyField=True, IsProtected=True)
-    created, added = [], []
-    plist = NS(
-        AskDefaultColPrefs=Mock(side_effect=AssertionError("default prefs are refused")),
-        AskColPrefs=lambda col: first if col == "col0" else NS(),
-        CreateColumn=lambda width, prefs, kind: created.append((width, prefs)) or "new",
-        SetColPrefs=lambda col, prefs: None,
-    )
-    tab = NS(
-        AskNthColumn=lambda tag, i: f"col{i}",
-        AskNmColumns=lambda tag: 3,
-        AddColumn=lambda tag, col, at: added.append((col, at)),
-        SetColumnWidth=lambda col, width: None,
-    )
-    general = NS(Plist=NS(ColumnType=NS(COLUMN_TYPE_GENERAL="general")))
-    tx = NS(uf=NS(Plist=plist, Tabnot=tab), nx=NS(UF=general))
-    sh = NS(to_part=lambda xy: xy)
-    edit = {"action": "append", "field": "$~MASS", "width": 20}
-    tables._edit_column(tx, NS(Tag=7), edit, sh)
-    ((width, prefs),) = created
-    assert width == 20 and prefs is first and added == [("new", 3)]
-    assert (prefs.DefaultString, prefs.IsKeyField, prefs.IsProtected) == ("$~MASS", False, False)
+    def __init__(self, refusal=None):
+        self.refusal = refusal
+        self.columns = [NS(prefs=self.prefs("first", key=True)) for _ in range(3)]
+        self.loose = []
+        plist = NS(
+            AskDefaultColPrefs=lambda: self.prefs("default"),
+            AskColPrefs=lambda col: NS(**vars(col.prefs)),
+            CreateColumn=self.create,
+            SetColPrefs=lambda col, prefs: setattr(col, "prefs", prefs),
+        )
+        tab = NS(
+            AskNthColumn=lambda tag, i: self.columns[i],
+            AskNmColumns=lambda tag: len(self.columns),
+            AddColumn=self.add,
+            SetColumnWidth=lambda col, width: setattr(col, "width", width),
+        )
+        self.uf = NS(Plist=plist, Tabnot=tab)
+        self.nx = NS(UF=NS(Plist=NS(ColumnType=NS(COLUMN_TYPE_GENERAL="general"))))
+
+    @staticmethod
+    def prefs(source, key=False):
+        return NS(source=source, DefaultString="$~C", IsKeyField=key, IsProtected=key)
+
+    def create(self, width, prefs, kind):
+        if self.refusal is not None and prefs.source == "default":
+            raise self.refusal
+        col = NS(prefs=prefs)
+        self.loose.append(col)
+        return col
+
+    def add(self, tag, col, at):
+        self.loose.remove(col)
+        self.columns.insert(at, col)
+
+    def append(self):
+        edit = {"action": "append", "field": "$~MASS", "width": 20}
+        tables._edit_column(self, NS(Tag=7), edit, NS(to_part=lambda xy: xy))
+        col = self.columns[-1]
+        assert len(self.columns) == 4 and col.width == 20 and self.loose == []
+        flags = (col.prefs.DefaultString, col.prefs.IsKeyField, col.prefs.IsProtected)
+        assert flags == ("$~MASS", False, False)
+        return col.prefs.source
+
+
+def test_an_appended_column_starts_from_the_default_preferences():
+    assert PartsListNX().append() == "default"
+
+
+def test_an_appended_column_copies_the_first_column_when_nx_refuses_the_defaults():
+    # NX refuses its default column preferences once ASME is loaded, in its own language.
+    assert PartsListNX(NXException(3500011, "Ungueltiger Faktor")).append() == "first"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [NXException(2, "Invalid object identifier"), ValueError("Invalid text line space factor")],
+)
+def test_another_error_of_an_appended_column_is_not_retried(error):
+    nx = PartsListNX(error)
+    with pytest.raises(type(error), match="Invalid"):
+        nx.append()
+    assert nx.loose == [] and len(nx.columns) == 3

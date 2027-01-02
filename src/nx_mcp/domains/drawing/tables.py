@@ -845,26 +845,37 @@ def _check_columns(tx, obj, edits):
             fail("NX_INVALID_ARGUMENT", "width must be positive", field=f"{field}/width")
 
 
-def _edit_column(tx, obj, edit, sh):
+# NX 2406 once the ASME standard is loaded: its own default column preferences are refused
+# ("Invalid text line space factor") before CreateColumn makes anything.
+DEFAULTS_REFUSED = 3500011
+
+
+def _append_column(tx, obj, edit, width):
+    """A new last column with NX's default preferences, or with the first column's where NX
+    refuses its defaults."""
+    try:
+        return _new_column(tx, obj, edit, width, tx.uf.Plist.AskDefaultColPrefs)
+    except Exception as error:
+        if getattr(error, "ErrorCode", None) != DEFAULTS_REFUSED:
+            raise
+    first = tx.uf.Tabnot.AskNthColumn(obj.Tag, 0)
+    return _new_column(tx, obj, edit, width, lambda: tx.uf.Plist.AskColPrefs(first))
+
+
+def _new_column(tx, obj, edit, width, preferences):
     uf = tx.uf
-    tab = uf.Tabnot
-    width = sh.to_part([edit["width"], 0])[0] if "width" in edit else None
-    if edit["action"] == "append":
-        # An existing column's settings: the defaults are refused once ASME is loaded ("Invalid text
-        # line space factor").
-        prefs = uf.Plist.AskColPrefs(tab.AskNthColumn(obj.Tag, 0))
-        prefs.DefaultString = edit["field"]
-        prefs.IsKeyField = bool(edit.get("key", False))
-        prefs.IsProtected = bool(edit.get("protected", False))
-        general = uf_types(tx).Plist.ColumnType.COLUMN_TYPE_GENERAL
-        col = uf.Plist.CreateColumn(width, prefs, general)
-        tab.AddColumn(obj.Tag, col, tab.AskNmColumns(obj.Tag))
-    else:
-        col = tab.AskNthColumn(obj.Tag, edit["index"])
-    if edit["action"] == "remove":
-        tab.RemoveColumn(col)
-        uf.Obj.DeleteObject(col)
-        return
+    prefs = preferences()
+    prefs.DefaultString = edit["field"]
+    prefs.IsKeyField = bool(edit.get("key", False))
+    prefs.IsProtected = bool(edit.get("protected", False))
+    general = uf_types(tx).Plist.ColumnType.COLUMN_TYPE_GENERAL
+    col = uf.Plist.CreateColumn(width, prefs, general)
+    uf.Tabnot.AddColumn(obj.Tag, col, uf.Tabnot.AskNmColumns(obj.Tag))
+    _set_preferences(uf, col, edit)
+    return col
+
+
+def _set_preferences(uf, col, edit):
     prefs = uf.Plist.AskColPrefs(col)
     for attr, key in (
         ("DefaultString", "field"),
@@ -874,6 +885,22 @@ def _edit_column(tx, obj, edit, sh):
         if key in edit:
             setattr(prefs, attr, edit[key])
     uf.Plist.SetColPrefs(col, prefs)
+
+
+def _edit_column(tx, obj, edit, sh):
+    uf = tx.uf
+    tab = uf.Tabnot
+    width = sh.to_part([edit["width"], 0])[0] if "width" in edit else None
+    if edit["action"] == "append":
+        col = _append_column(tx, obj, edit, width)
+    else:
+        col = tab.AskNthColumn(obj.Tag, edit["index"])
+    if edit["action"] == "remove":
+        tab.RemoveColumn(col)
+        uf.Obj.DeleteObject(col)
+        return
+    if edit["action"] == "edit":
+        _set_preferences(uf, col, edit)
     if width is not None:
         tab.SetColumnWidth(col, width)
     if "title" in edit:

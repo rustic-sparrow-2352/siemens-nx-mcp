@@ -1,0 +1,58 @@
+{
+ "covers": {
+  "nx_edit_drawing_table": ["parts_list"],
+  "nx_get_drawing_table": []
+ },
+ "fixture": "fixtures/drawing_block_mm.prt",
+ "part": "new",
+ "steps": [
+  {"call": "nx_create_part", "setup": true, "save": "part", "args": {"path": "$part", "units": "mm"}},
+  {"call": "nx_create_component", "setup": true,
+   "args": {"path": "$fixture", "pose": {"translation": [0, 0, 0]}}},
+  {"call": "nx_create_drawing_sheet", "setup": true, "save": "sh",
+   "args": {"part": "$part", "name": "SHT1", "size": "a3", "projection": "third_angle"}},
+  {"call": "nx_set_drafting_standard", "args": {"part": "$part", "standard": "ASME"},
+   "expect": {"mutation_outcome": "committed", "data.standard": "ASME"}},
+  {"call": "nx_create_drawing_table", "save": "pl",
+   "args": {"kind": "parts_list", "sheet": "$sh.data.sheet.id", "position": [200, 80]},
+   "expect": {
+    "data.kind": "parts_list",
+    "data.rows": {"count": 1},
+    "data.columns": {"count": 3},
+    "data.columns.0.field": "$~C"}},
+  {"call": "nx_edit_drawing_table",
+   "intent": "Acceptance: NX refuses its default column preferences under ASME; the column is added all the same",
+   "args": {"table": "$pl.data.table.id", "kind": "parts_list",
+    "columns": [{"action": "append", "title": "NAME", "width": 30, "field": "<W$=@$PART_NAME>", "protected": true}]},
+   "expect": {
+    "mutation_outcome": "committed",
+    "data.columns": {"count": 4},
+    "data.columns.3.field": "<W$=@$PART_NAME>",
+    "data.columns.3.key": false,
+    "data.columns.3.protected": true,
+    "data.columns.3.width": {"close": 30, "tol": 0.0001},
+    "data.columns.3.title": "NAME"}},
+  {"call": "nx_edit_drawing_table",
+   "intent": "Acceptance: a second column takes the other flags",
+   "args": {"table": "$pl.data.table.id", "kind": "parts_list",
+    "columns": [{"action": "append", "title": "FILE", "width": 42.5, "field": "<W$=@$PART_NAME>", "key": true}]},
+   "expect": {"mutation_outcome": "committed", "data.columns": {"count": 5}}},
+  {"call": "nx_get_drawing_table", "args": {"table": "$pl.data.table.id"},
+   "expect": {
+    "data.rows": {"count": 1},
+    "data.rows.0.3": {"matches": "BLOCK_MM$"},
+    "data.columns": {"count": 5},
+    "data.columns.0.field": "$~C",
+    "data.columns.3.field": "<W$=@$PART_NAME>",
+    "data.columns.3.key": false,
+    "data.columns.3.protected": true,
+    "data.columns.3.width": {"close": 30, "tol": 0.0001},
+    "data.columns.3.title": "NAME",
+    "data.columns.4.field": "<W$=@$PART_NAME>",
+    "data.columns.4.key": true,
+    "data.columns.4.protected": false,
+    "data.columns.4.width": {"close": 42.5, "tol": 0.0001},
+    "data.columns.4.title": "FILE"}},
+  {"call": "nx_close_part", "setup": true, "args": {"part": "$part.data.part.id", "save": false}}
+ ]
+}
