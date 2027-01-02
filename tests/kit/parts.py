@@ -81,13 +81,16 @@ class FilePart(Part):
         self.IsModified = False
         return _status()
 
-    def Close(self, *_):
-        self._close(retain=False)
+    def Close(self, *options):
+        self._close(retain=False, options=options)
 
-    def CloseRetainUndoMarks(self, *_):
-        self._close(retain=True)
+    def CloseRetainUndoMarks(self, *options):
+        self._close(retain=True, options=options)
 
-    def _close(self, retain):
+    def _close(self, retain, options=()):
+        spare = len(options) > 1 and options[1] == ENUMS["CloseModified"].DontCloseModified
+        if spare and self.IsModified:
+            raise NXException(6, "Part is modified")
         for other in list(self.session.Parts):
             if other is self:
                 continue
@@ -101,8 +104,8 @@ class FilePart(Part):
                 for other in self.session.Parts
                 for c in self.fake.occurrences(other)
             )
-            if proto in self.session.Parts and not used:
-                proto._close(retain)
+            if proto in self.session.Parts and not used and not (spare and proto.IsModified):
+                proto._close(retain, options)
 
 
 class Occurrence(Object):

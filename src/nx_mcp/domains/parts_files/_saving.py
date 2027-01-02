@@ -231,7 +231,15 @@ def _path(services, part) -> str:
         return parts.file_of(part)
 
 
-def close_part(tx, target, *, save: bool, retain: bool = True, barrier: bool = True) -> dict:
+def close_part(
+    tx,
+    target,
+    *,
+    save: bool,
+    retain: bool = True,
+    barrier: bool = True,
+    spare_modified: bool = False,
+) -> dict:
     """Close ``target`` (saving it first when asked); returns closed rows and counts.
 
     With ``retain`` (default) NX keeps every undo mark (``CloseRetainUndoMarks``, also
@@ -241,6 +249,8 @@ def close_part(tx, target, *, save: bool, retain: bool = True, barrier: bool = T
     the most recently active remaining tab comes back (``displayed``, :func:`_tab_back`).
     With ``barrier`` a kept-marks close ends every part's agent undo there
     (``core/marks.close_barrier``): undoing across it would load the part again.
+    With ``spare_modified`` NX is told to leave modified parts loaded while it closes an
+    unmodified ``target``: a component part with unsaved changes never goes with it.
 
     NX may unload unused prototypes with it: every part that disappeared is
     reported and its references, undo history and ownership are forgotten.
@@ -265,7 +275,10 @@ def close_part(tx, target, *, save: bool, retain: bool = True, barrier: bool = T
     if not active:
         parts.keep_sheet_metal(tx)
     whole = tx.nx.BasePart.CloseWholeTree.FalseValue
-    modified = tx.nx.BasePart.CloseModified.CloseModified
+    options = tx.nx.BasePart.CloseModified
+    modified = options.CloseModified
+    if spare_modified and not bool(target.IsModified):
+        modified = getattr(options, "DontCloseModified", modified)
     try:
         if keep_marks is not None:
             keep_marks(whole, modified, None)

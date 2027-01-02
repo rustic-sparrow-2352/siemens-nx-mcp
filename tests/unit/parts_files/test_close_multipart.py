@@ -260,9 +260,9 @@ def test_close_parts_closes_a_folder_top_down_in_one_call(nx):
     """Closing a project part by part takes rounds: a sub-assembly is refused while its
     assembly is loaded, and parts opened by name or sub-assemblies a pose marked modified
     stay after the top closes. One call closes the folder, assemblies first, and discards
-    changes with save=false; another folder stays."""
+    changes with force; another folder stays."""
     create(nx, "proj/sub.prt", display=False)  # opened by name and modified: stays after
-    create(nx, "proj/top.prt", display=True)  # the top's own close
+    create(nx, "proj/top.prt", display=False)  # the top's own close
     create(nx, "other/keep.prt", display=False)
     sub, top = (next(p for p in nx.session.Parts if p.Name == n) for n in ("sub", "top"))
     bolt = nx.new_part("proj/bolt.prt")
@@ -272,7 +272,7 @@ def test_close_parts_closes_a_folder_top_down_in_one_call(nx):
     block(nx, "sub")  # modified
     refused = call(nx, tools.nx_close_part, part="sub", save=False, force=True)
     assert refused.error["code"] == "NX_PART_IN_USE"
-    closed = call(nx, tools.nx_close_parts, under="proj", save=False)
+    closed = call(nx, tools.nx_close_parts, under="proj", save=False, force=True)
     assert closed.ok, closed
     assert {r["name"] for r in closed.data["closed"]} >= {"top", "sub", "bolt"}
     assert closed.data["kept"] == [] and not any(n in loaded(nx) for n in ("top", "sub", "bolt"))

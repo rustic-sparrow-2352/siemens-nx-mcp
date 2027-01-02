@@ -17,7 +17,14 @@ part the engineer loaded. A component part is kept (``kept_components`` with the
 when it was created or opened by name, the agent did not load it, another loaded
 assembly uses it, it was the work or display part before the call, it has unsaved
 changes (never saved or discarded implicitly), or a call worked in it after the assembly
-was loaded, within the busy time (``core/busy.py``).
+was loaded, within the busy time (``core/busy.py``). A part only partially loaded
+elsewhere may use the closed part without NX telling (``kit.parts.Usage.unread``): that
+close is refused (``NX_PART_IN_USE``) unless ``force``.
+
+``nx_close_parts`` closes a folder and reports instead of refusing: what it leaves is in
+``kept``. ``force`` lifts the rules about shown, work, unsaved and other agents' parts and
+the doubt about a partially loaded assembly; one part NX will not close never ends the call, and a cancelled call says in its
+error which parts are closed.
 
 Tabs (``kit.parts.present``): every part NX MCP displays gets its own NX window tab; no
 call replaces the part of another tab. The engineer tab guard: while the displayed part
@@ -58,7 +65,7 @@ from typing import Annotated, TypedDict
 from nx_mcp.core import busy
 from nx_mcp.core import marks as undo_marks
 from nx_mcp.core.catalogue import tool
-from nx_mcp.core.errors import NXError, fail, native
+from nx_mcp.core.errors import NXError, classify, fail, native
 from nx_mcp.core.tx import Tx
 from nx_mcp.core.types import REF_PATTERN, Doc, Offset, PageLimit, PathTo, Text, Units
 from nx_mcp.domains.parts_files import _saving
@@ -75,6 +82,9 @@ LoadedPart = Annotated[
     str, Text(260), Doc("Ref 'p:N' from nx_list_parts, or a loaded part's workspace path or name")
 ]
 Force = Annotated[bool, Doc("Go ahead although another agent may be working in it")]
+CloseForce = Annotated[
+    bool, Doc("Go ahead although another agent, or a partially loaded assembly, may be using it")
+]
 # Save-as target. "replace" lets the part's own file through gate 2 (an in-place save);
 # any other existing file is refused in the handler: save-as never overwrites.
 SaveAsPath = Annotated[
@@ -906,11 +916,12 @@ def nx_close_part(
     unload_components: Annotated[
         bool, Doc("Also close the unused, unmodified component parts only it brought in")
     ] = True,
-    force: Force = False,
+    force: CloseForce = False,
 ) -> CloseData:
     """Close one loaded part by ref, workspace path or file name (never implicitly the work
     part). With unsaved changes, save (true or false) is required. Never the engineer's
-    part; refused while an assembly uses it or another agent may work in it (force).
+    part; refused while an assembly uses it, or (without force) another agent or a partially
+    loaded assembly may.
     Unused parts only it brought in close too. A workspace file not loaded: nothing to do."""
     with tx.checks():
         if _closed_already(tx, part):
@@ -922,7 +933,8 @@ def nx_close_part(
         parts.in_workspace(tx, target, field=field)
         busy.refuse_engineer(tx.services, target, "close", field=field)
         tx.require_owned(target, field=field)
-        parents = parts.dependents(tx, target)
+        usage = parts.Usage(tx)
+        parents = [parts.file_of(p) for p in usage.users(target)]
         if parents:
             fail(
                 "NX_PART_IN_USE",
@@ -930,6 +942,17 @@ def nx_close_part(
                 field=field,
                 hint="Close the assemblies in details.parent_assemblies with nx_close_part",
                 details={"parent_assemblies": [_rel(tx, p) for p in parents]},
+            )
+        unread = [] if force else [parts.file_of(p) for p in usage.unread(target)]
+        if unread:
+            fail(
+                "NX_PART_IN_USE",
+                f"{_names(unread)} may use this part: only partially loaded, so NX does not "
+                "give its components",
+                field=field,
+                hint="If it does not use the part, repeat the close with force: true; else "
+                "leave the part loaded, or close the assembly first when it is yours",
+                details={"partially_loaded": [_rel(tx, p) for p in unread]},
             )
         if save is None and bool(target.IsModified):
             fail(
@@ -963,7 +986,7 @@ def nx_close_part(
             "NX's plain close dropped every undo mark: earlier operations can no longer be undone",
         )
     if prototypes:
-        unloaded, kept = _unload_unused(tx, prototypes, active, since)
+        unloaded, kept = _unload_unused(tx, prototypes, active, since, usage, force=force)
         rows += unloaded
         if unloaded:
             out["unloaded_components"] = unloaded
@@ -977,12 +1000,21 @@ def nx_close_part(
 
 
 class CloseAllData(TypedDict, total=False):
-    closed: list[result.Row]
+    closed: Annotated[
+        list[result.Row], Doc("Parts no longer loaded, also those NX unloaded with an assembly")
+    ]
     closed_count: int
-    kept: list[KeptPart]  # loaded under the folder and left loaded, with the reason
-    remaining_count: int  # parts loaded in NX after the call, any folder
+    kept: Annotated[list[KeptPart], Doc("Parts under the folder still loaded, with the reason")]
+    remaining_count: Annotated[int, Doc("Parts loaded in NX after the call, any folder")]
     saved: bool
     undo_marks: Annotated[str, Doc("kept, or dropped (NX's plain close)")]
+
+
+UNSAVED = (
+    "unsaved changes (a pose, an arrangement or a change in a component counts too: NX does "
+    "not tell it from an edit): "
+    "save=true saves and closes it, force=true discards them"
+)
 
 
 @tool(
@@ -992,6 +1024,7 @@ class CloseAllData(TypedDict, total=False):
     summary=lambda a, say: (
         f"Close every part under {a.get('under')}"
         + (", saving them" if a.get("save") else " without saving")
+        + (" (forced)" if a.get("force") else "")
     ),
     keywords=(
         "close all",
@@ -1007,13 +1040,22 @@ def nx_close_parts(
     tx: Tx,
     *,
     under: Annotated[str, PathTo("dir"), Doc("Folder: every loaded part filed in it or below")],
-    save: bool,
-    force: Force = False,
+    save: Annotated[
+        bool, Doc("true saves each part first; false leaves parts with unsaved changes loaded")
+    ],
+    force: Annotated[
+        bool,
+        Doc(
+            "Also close the shown, the work, changed and other agents' parts; with save false "
+            "their unsaved changes are lost"
+        ),
+    ] = False,
 ) -> CloseAllData:
-    """Close every loaded part filed under a workspace folder in one call, assemblies first.
-    save true saves each, false discards every change (sub-assemblies a pose or arrangement
-    marked modified too). Never the engineer's parts; another agent's only with force. Parts
-    left loaded are in kept, with the reason."""
+    """Close the loaded parts filed under a workspace folder in one call, assemblies first.
+    Without force these stay loaded: the shown part, the work part, another agent's parts
+    and, with save false, parts with unsaved changes (a change in a component marks its
+    loaded assemblies changed too). Never closed: the engineer's parts and parts a loaded
+    assembly uses. kept lists what stayed, with the reason."""
     with tx.checks():
         try:
             folder = Path(tx.workspace.resolve(under))
@@ -1028,60 +1070,140 @@ def nx_close_parts(
         except Exception:
             return False
 
-    kept: dict[int, KeptPart] = {}
-    pending = [p for p in tx.session.Parts if inside(p)]
-    for part in list(pending):
-        try:
-            tx.require_owned(part, field="/under")
-            busy.refuse_close(tx.services, part, tx.caller, save=save, force=force,
-                              field="/under")  # fmt: skip
-        except NXError as error:
-            kept[int(part.Tag)] = _kept(tx, part, error.message)
-            pending.remove(part)
+    session_parts = tx.session.Parts
+    rows = {int(p.Tag): _row(tx, p) for p in session_parts}  # a closed part gets no ref
+    closed: list[result.Row] = []
+    kept: dict[int, tuple[object, str]] = {}
+    pending = {int(p.Tag): p for p in session_parts if inside(p)}
+    usage = parts.Usage(tx)
     had_undo = undo_marks.has_undo_state(tx.services)
-    rows: list = []
-    dropped = False
-    progress = True
-    while pending and progress:
-        progress = False
-        loaded = {int(p.Tag) for p in tx.session.Parts}
-        for part in list(pending):
-            if int(part.Tag) not in loaded:  # NX unloaded it with an assembly
-                pending.remove(part)
+    dropped = attempted = False
+
+    def settle() -> None:
+        """Move the parts NX no longer has to ``closed``: what is loaded decides, never
+        what a close returned or raised."""
+        loaded = {int(p.Tag) for p in session_parts}
+        for tag in [t for t in rows if t not in loaded]:
+            closed.append(rows.pop(tag))
+            pending.pop(tag, None)
+            kept.pop(tag, None)
+
+    def report() -> CloseAllData:
+        return {
+            "closed": closed,
+            "closed_count": len(closed),
+            "kept": [_kept(tx, part, reason) for part, reason in kept.values()],
+            "remaining_count": len(list(session_parts)),
+            "saved": bool(save),
+            "undo_marks": "dropped" if dropped else "kept",
+        }
+
+    def keep(tag: int, reason: str) -> None:
+        kept[tag] = (pending.pop(tag), reason)
+
+    for tag, part in list(pending.items()):
+        reason = _stays(tx, part, save=save, force=force)
+        if reason is not None:
+            keep(tag, reason)
+    unread_block = True  # wait for a partially loaded part of this call to close first
+    while pending:
+        before = len(pending)
+        for tag, part in list(pending.items()):
+            if tag not in pending:
+                continue  # NX unloaded it with an assembly
+            users, unread = usage.users(part), usage.unread(part)
+            stay = [parts.file_of(p) for p in users if int(p.Tag) not in pending]
+            unsure = [] if force else [p for p in unread if int(p.Tag) not in pending]
+            if stay:
+                keep(tag, f"used by a loaded assembly this call does not close: {_names(stay)}")
                 continue
-            users = parts.dependents(tx, part)  # files of the loaded assemblies using it
-            if users:  # its assemblies close first; one outside the call keeps it
-                closing = [parts.file_of(q) for q in pending]
-                if not any(parts.same_file(u, f) for u in users for f in closing):
-                    kept[int(part.Tag)] = _kept(
-                        tx, part, "used by a loaded assembly this call does not close: "
-                        + ", ".join(_rel(tx, u) for u in users[:3]))  # fmt: skip
-                    pending.remove(part)
+            if unsure:
+                keep(tag, f"{_may_use(unsure)}; if not, force=true closes it")
                 continue
-            tx.checkpoint(len(rows), len(rows) + len(pending))
-            closed = _saving.close_part(tx, part, save=save)
-            rows += list(closed["closed"])
-            dropped = dropped or closed["undo_marks"] == "dropped"
-            pending.remove(part)
-            progress = True
-            loaded = {int(p.Tag) for p in tx.session.Parts}
-    for part in pending:  # nothing closed in the last round: a loop of uses
-        kept[int(part.Tag)] = _kept(tx, part, "could not be closed: its assemblies stay loaded")
+            if users or (unread and unread_block):
+                continue  # closes after them
+            if not save and not force and _unsaved(part):  # an earlier close changed it
+                keep(tag, UNSAVED)
+                continue
+            try:
+                tx.checkpoint(len(closed), len(closed) + len(pending))
+            except NXError as error:
+                _stopped(tx, error, report(), list(pending.values()), changed=attempted)
+                raise
+            attempted = True
+            reason = "NX left it loaded"
+            try:
+                done = _saving.close_part(tx, part, save=save, spare_modified=True)
+                dropped = dropped or done["undo_marks"] == "dropped"
+            except Exception as error:  # the other parts still close
+                reason = f"could not be closed: {classify(error).message}"
+            settle()
+            if tag in pending:
+                keep(tag, reason)
+        if len(pending) == before:
+            if not unread_block:
+                break
+            unread_block = False  # what is left closes together: nothing left to wait for
+    for tag in list(pending):
+        keep(tag, "could not be closed: its assemblies stay loaded")
     if dropped and had_undo:
         tx.warn("NX_NOTE", "NX's plain close dropped every undo mark: earlier operations can no "
                 "longer be undone")  # fmt: skip
-    if not rows and not kept:
-        tx.warn("NX_NO_EFFECT", f"No loaded part is filed under {under}: nothing to close")
+    if not attempted:
+        tx.warn(
+            "NX_NO_EFFECT",
+            f"Nothing closed: the {len(kept)} part(s) under {under} stay loaded (see kept)"
+            if kept
+            else f"No loaded part is filed under {under}: nothing to close",
+        )
     _report_units(tx)
-    out: CloseAllData = {
-        "closed": rows,
-        "closed_count": len(rows),
-        "kept": list(kept.values()),
-        "remaining_count": len(list(tx.session.Parts)),
-        "saved": bool(save),
-        "undo_marks": "dropped" if dropped else "kept",
-    }
-    return out
+    return report()
+
+
+def _unsaved(part) -> bool:
+    return bool(getattr(part, "IsModified", True))
+
+
+def _stays(tx, part, *, save: bool, force: bool) -> str | None:
+    """Why nx_close_parts leaves ``part`` loaded whatever uses it, or None."""
+    try:
+        tx.require_owned(part, field="/under")
+        busy.refuse_close(tx.services, part, tx.caller, save=save, force=force, field="/under")
+    except NXError as error:
+        return error.message
+    if force:
+        return None
+    if not save and _unsaved(part):
+        return UNSAVED
+    if parts.same_part(tx.session.Parts.Display, part):
+        return "the part NX shows: force=true closes it"
+    if parts.same_part(tx.session.Parts.Work, part):
+        return "the work part: force=true closes it"
+    return None
+
+
+def _stopped(tx, error: NXError, done: CloseAllData, pending, *, changed: bool) -> None:
+    """A cancel or budget stop of nx_close_parts: closes are not rolled back, so the error
+    says which parts are closed, which were kept and which were not reached."""
+    tx.outcome = "partial" if changed else "rolled_back"  # rolled_back: nothing changed
+    tx.references = "preserved"
+    error.details.update(done)
+    error.details["not_reached"] = [_rel(tx, parts.file_of(p)) for p in pending]
+    error.hint = (
+        "The parts in details.closed are closed; repeat the call to go on with the ones in "
+        "details.not_reached"
+    )
+
+
+def _names(paths) -> str:
+    return ", ".join(Path(p).name for p in paths[:3]) + (" ..." if len(paths) > 3 else "")
+
+
+def _may_use(unread) -> str:
+    return (
+        f"may be used by {_names([parts.file_of(p) for p in unread])}, only partially loaded: "
+        "NX does not give its components"
+    )
 
 
 def _kept(tx, part, reason: str) -> KeptPart:
@@ -1118,12 +1240,15 @@ def _created(tx, part) -> bool:
     return bool(created(part) if created is not None else tx.services.owns(part))
 
 
-def _unload_unused(tx, prototypes, active, since: float = 0.0) -> tuple[list, list]:
+def _unload_unused(
+    tx, prototypes, active, since: float, usage: parts.Usage, *, force: bool
+) -> tuple[list, list]:
     """Close the component parts a closed assembly left unused that only the assembly
     brought in; ``(closed rows, kept rows with the reason)``. Sub-assemblies go before
     their parts. A part created or opened by name (``kit.parts.is_explicit``) is kept, and
     so is a part a call worked in after ``since`` (the assembly's load) within the busy
-    time (``core/busy.py``)."""
+    time (``core/busy.py``). ``usage`` was read before the assembly closed: it still knows
+    what the partially loaded sub-assemblies use."""
     loaded = {int(p.Tag) for p in tx.session.Parts}
     pending = [p for p in prototypes if int(p.Tag) in loaded]
     unloaded: list = []
@@ -1143,9 +1268,11 @@ def _unload_unused(tx, prototypes, active, since: float = 0.0) -> tuple[list, li
                 reason = "created or opened by name: it stays loaded until closed itself"
             elif tag in active:
                 reason = "work or display part before the close"
-            elif parts.dependents(tx, part):
+            elif usage.users(part):
                 reasons[tag] = "used by another loaded assembly"
                 continue  # a parent may close later in this loop
+            elif not force and (unread := usage.unread(part)):
+                reason = _may_use(unread)
             elif bool(getattr(part, "IsModified", False)):
                 reason = "unsaved changes: close it with save=true or save=false"
             else:

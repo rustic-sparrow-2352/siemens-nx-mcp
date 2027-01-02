@@ -1002,6 +1002,16 @@ another tab, so the engineer's model is never swapped out of its window.
   (keyed on the session-wide last call) refused own closes and no foreign one; a foreign
   close of a part changed 17 s and worked in 0 s before meets this rule, own closes 2-56 s
   after own edits mostly do not.
+- **Closing a folder.** `nx_close_parts` reports instead of refusing: without `force` the
+  shown part, the work part, another agent's parts and (with `save` false) every part with
+  unsaved changes stay loaded and are in `kept`, whatever the 30 s rule says: a hand edit
+  in an agent's part leaves no call to date it by. What is loaded after each close decides
+  `closed` and `kept`, also when the close raised.
+- **Partially loaded parts.** NX does not give the components of a part it loaded only
+  partially. `kit.parts.Usage` reads them from the fully loaded assembly that shows the
+  part (remembered after that assembly closes); a partially loaded part nothing tells about
+  may use any saved part, so a close is refused (`NX_PART_IN_USE`, `force` goes ahead) or the
+  part kept.
 - **Kept marks.** `nx_close_part` closes with `CloseRetainUndoMarks` (`data.undo_marks:
   kept`), displayed or not; closing the active tab brings the most recently active
   remaining tab back (`data.displayed`). Only an NX without the call drops every mark
@@ -1302,7 +1312,7 @@ caps in the test, never the table:
 |---|---|---|
 | `agent` profile listing (4 gateways + 14 core tools; paid every turn) | 15,880 + 15 per domain = 16,060 (12 domains) | 16,035 (about 4.2K tokens) |
 | `agent` server instructions (once per session) | 1,600 | 1,485 |
-| Full listing (name + description + input schema, call keys included) | mean 1,265 per listed tool | mean 1,249.4 over 374 tools (467,289, about 123.0K tokens) |
+| Full listing (name + description + input schema, call keys included) | mean 1,265 per listed tool | mean 1,250.2 over 374 tools (467,588, about 123.0K tokens) |
 | Tool definition (name + description + input schema, no call keys) | each 1,600; 3,000 for unions | max 1,599 (236 plain tools), 2,999 (134 unions) |
 | Tool definition drift (75th percentile per kind) | plain 1,050, union 1,860 | plain 1,050, union 1,823.2 |
 | `nx_find_tools` page (26 realistic queries) | row 170; rest of the page 400; 90th percentile page 1,640 | row max 163, rest max 361, 90th percentile 1,452 (max 1,815) |

@@ -12,12 +12,23 @@
   },
   "nx_close_part": {
     "v2406": {
-      "checks": 58,
+      "checks": 13,
       "nx_build": "2406.9160",
-      "recorded": "2026-10-19T10:37:02Z",
-      "scenario": "acceptance/parts_files/part_ownership.json",
-      "scenario_sha256": "f125c6e93da7dbf33639ae755df07fb41d3bef0b9c4e91c9aa9542222b1ad2d1",
-      "source_sha256": "0bad66e0f56638cda23bdf97f632409572c772b87b5628486cc568f1a268d382",
+      "recorded": "2027-01-02T17:08:15Z",
+      "scenario": "acceptance/parts_files/partial_loading.json",
+      "scenario_sha256": "71a2f66703ce0fd090b66a393b7eb248347015e27dc6c12b0dcb0b4350d3304e",
+      "source_sha256": "acb97f10dd30853f16e204ee6e38f8f4f6e511865dad8cd6253964c717edeccc",
+      "variants": []
+    }
+  },
+  "nx_close_parts": {
+    "v2406": {
+      "checks": 63,
+      "nx_build": "2406.9160",
+      "recorded": "2027-01-02T17:07:03Z",
+      "scenario": "acceptance/parts_files/close_parts.json",
+      "scenario_sha256": "b285ca06b4220bb07546371e79772373c1b02a1b68975b55d939623264ece587",
+      "source_sha256": "acb97f10dd30853f16e204ee6e38f8f4f6e511865dad8cd6253964c717edeccc",
       "variants": []
     }
   },
@@ -96,10 +107,10 @@
     "v2406": {
       "checks": 15,
       "nx_build": "2406.9160",
-      "recorded": "2026-10-19T10:37:23Z",
+      "recorded": "2027-01-02T17:00:47Z",
       "scenario": "acceptance/parts_files/subfolder_components.json",
       "scenario_sha256": "60d99ff22f2725fc3ea27c24d9ce2e6d2bee826c56f3aa502ec72f141536681e",
-      "source_sha256": "b142fcc0fc735e8ee7ae99ce4e796c7147548a76c702457e09ad99e604e909b0",
+      "source_sha256": "a683fba61d3ae823530f0e0131cdef3296c2ecb44d746602283d38857617bcd4",
       "variants": [
         "clone",
         "zip"
@@ -213,10 +224,10 @@
     "v2406": {
       "checks": 15,
       "nx_build": "2406.9160",
-      "recorded": "2026-10-19T10:37:23Z",
+      "recorded": "2027-01-02T17:00:47Z",
       "scenario": "acceptance/parts_files/subfolder_components.json",
       "scenario_sha256": "60d99ff22f2725fc3ea27c24d9ce2e6d2bee826c56f3aa502ec72f141536681e",
-      "source_sha256": "0bad66e0f56638cda23bdf97f632409572c772b87b5628486cc568f1a268d382",
+      "source_sha256": "acb97f10dd30853f16e204ee6e38f8f4f6e511865dad8cd6253964c717edeccc",
       "variants": []
     }
   },

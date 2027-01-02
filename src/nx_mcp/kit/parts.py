@@ -6,6 +6,7 @@
     shown = parts.present(tx, part, display=None)  # tab policy of create/open/activate
     engineer = parts.engineer_tab(tx)              # the engineer's displayed part, or None
     parts.explicit(tx, part)                       # loaded by a call of its own
+    use = parts.Usage(tx)                          # use.users(part), use.unread(part)
     parts.require_loaded(part, message)            # NX_NOT_LOADED: a component not fully loaded
     count, unloaded = parts.load_all(tx, part)     # load every component, as saved
     with parts.loading_as_saved(tx): ...           # components load from their saved folders
@@ -614,21 +615,101 @@ def require_loaded(part, message: str, hint: str = LOAD_HINT) -> None:
         fail("NX_NOT_LOADED", message, hint=hint, details={"components": missing[:50]})
 
 
+PARTIAL = "_partial_components"  # Services attribute: part key -> keys of its components
+
+
+class Usage:
+    """Which loaded part uses which as a component, read once for all loaded parts.
+
+    NX does not give the structure of a part it loaded only partially
+    (:func:`structure_loaded`); what such a part uses is known from a fully loaded assembly
+    that shows it (the occurrences below its own), now or in an earlier read: NX keeps it
+    loaded when that assembly closes. :meth:`unread` names the partially loaded parts
+    nothing tells about, so that a close can refuse instead of guessing. The answers
+    follow the closes made after the read."""
+
+    def __init__(self, tx) -> None:
+        self._parts = tx.session.Parts
+        self._users: dict[int, set[int]] = {}  # part tag -> tags of the parts using it
+        loaded = {int(p.Tag): p for p in self._parts}
+        self._read = {tag: structure_loaded(p) for tag, p in loaded.items()}
+        shown: dict[int, set[int]] = {}  # partially loaded part -> tags of its components
+        for tag, part in loaded.items():
+            if self._read[tag]:
+                root = getattr(getattr(part, "ComponentAssembly", None), "RootComponent", None)
+                if root is not None:
+                    self._walk(root, (tag,), shown)
+        for tag, part in loaded.items():
+            if not self._read[tag] and tag not in shown:
+                with contextlib.suppress(Exception):  # NX raises 641097 where it refuses
+                    root = part.ComponentAssembly.RootComponent
+                    if root is not None and root.GetChildren():
+                        shown[tag] = set()
+                        self._walk(root, (tag,), shown)
+        self._remember(tx, loaded, shown)
+        self._unread = {tag for tag, read in self._read.items() if not read and tag not in shown}
+
+    def _walk(self, node, above: tuple[int, ...], shown: dict[int, set[int]]) -> None:
+        for child in node.GetChildren():
+            below = above
+            prototype = getattr(child, "Prototype", None)
+            if prototype is not None and hasattr(prototype, "Tag"):
+                tag = int(prototype.Tag)
+                for user in above:
+                    self._users.setdefault(tag, set()).add(user)
+                    if user in shown:
+                        shown[user].add(tag)
+                if tag not in self._read:
+                    self._read[tag] = structure_loaded(prototype)
+                if not self._read[tag]:
+                    shown.setdefault(tag, set())
+                    below = (*above, tag)
+            self._walk(child, below, shown)
+
+    def _remember(self, tx, loaded: dict, shown: dict[int, set[int]]) -> None:
+        """Keep what ``shown`` says for later reads; add what earlier ones kept."""
+        services = getattr(tx, "services", None)
+        if services is None or all(self._read[tag] for tag in loaded):
+            return
+        with contextlib.suppress(Exception):
+            keys = {tag: services.part_key(p) for tag, p in loaded.items()}
+            tags = {key: tag for tag, key in keys.items()}
+            memory = services.__dict__.setdefault(PARTIAL, {})
+            for key in [k for k in memory if k not in tags or self._read[tags[k]]]:
+                del memory[key]  # closed, or fully loaded since
+            for tag, used in shown.items():
+                if tag in keys:
+                    memory[keys[tag]] = {keys[t] for t in used if t in keys}
+            for key, used in memory.items():
+                tag = tags[key]
+                if tag not in shown:
+                    shown[tag] = {tags[k] for k in used if k in tags}
+                    for component in shown[tag]:
+                        self._users.setdefault(component, set()).add(tag)
+
+    def _loaded(self, tags: set[int], but: int) -> list:
+        if not tags:
+            return []
+        return [p for p in self._parts if int(p.Tag) in tags and int(p.Tag) != but]
+
+    def users(self, part) -> list:
+        """The loaded parts that use ``part`` as a component, at any level."""
+        tag = int(part.Tag)
+        return self._loaded(self._users.get(tag, set()), tag)
+
+    def unread(self, part) -> list:
+        """The partially loaded parts that may use ``part`` without NX telling. None for a
+        part never saved: a partially loaded part is as its file says, and no file can
+        name a part that has none."""
+        path = file_of(part)
+        if not self._unread or not path or not Path(path).is_file():
+            return []
+        return self._loaded(self._unread, int(part.Tag))
+
+
 def dependents(tx, target) -> list[str]:
-    """Files of loaded assemblies that use ``target`` as a component prototype. Parts whose
-    structure is not loaded are skipped: they are in the session only through a fully
-    loaded assembly, which is walked, so a use through them is still found there."""
-    tag = int(target.Tag)
-    out = []
-    for part in tx.session.Parts:
-        if part == target or not structure_loaded(part):
-            continue
-        for component, _ in components(part):
-            prototype = getattr(component, "Prototype", None)
-            if prototype is not None and int(prototype.Tag) == tag:
-                out.append(file_of(part))
-                break
-    return out
+    """Files of the loaded parts known to use ``target`` as a component (:class:`Usage`)."""
+    return [file_of(p) for p in Usage(tx).users(target)]
 
 
 # NX 2606: a file deleted and created again under the same name is a new part; assemblies
