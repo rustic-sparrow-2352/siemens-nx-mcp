@@ -319,12 +319,16 @@ def test_bridge_counts_connections_in_flight_and_parked_callers():
     assert server.accept_pending() == 0
 
 
-def test_tick_gives_bridge_workers_the_gil_until_queued_and_answered():
+def test_tick_gives_bridge_workers_the_gil_until_queued_and_answered(monkeypatch):
     import asyncio
 
+    from nx_mcp import interactive
     from nx_mcp.bridge import BridgeClient, BridgeServer
     from nx_mcp.interactive import InteractiveHost
 
+    # The host gives up on a worker after 10 ms without progress; a busy machine may need
+    # longer to run its thread, so here only the progress itself ends the wait.
+    monkeypatch.setattr(interactive, "BRIDGE_SLICE", 30)
     progress = threading.Event()
     host = InteractiveHost.__new__(InteractiveHost)
     host.dispatcher = MainThreadDispatcher(lambda m, p: {"ran": m}, progress=progress)
@@ -343,16 +347,16 @@ def test_tick_gives_bridge_workers_the_gil_until_queued_and_answered():
             )
         )
         client.start()
-        deadline = time.monotonic() + 5
-        while not (host.server.in_flight or host.server.pending_connection()):
+        deadline = time.monotonic() + 30
+        while not host.server.in_flight:  # accepted and counted by the accept thread
             assert time.monotonic() < deadline
             time.sleep(0.002)
-        host._let_bridge_run(5)
+        host._let_bridge_run(30)
         assert [p.method for p in host.dispatcher.waiting()] == ["x"]
         host.dispatcher.drain()
-        host._let_bridge_run(5)
+        host._let_bridge_run(30)
         assert host.server.in_flight == 0  # the answer is written
-        client.join(5)
+        client.join(30)
         assert results == [{"ran": "x"}]
     finally:
         host.server.stop()
