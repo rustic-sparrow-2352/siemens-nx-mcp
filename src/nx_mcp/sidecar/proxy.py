@@ -1234,7 +1234,12 @@ class CatalogueProxy:
         """``_send``, answered NX_MODAL_DIALOG_OPEN (``_dialog_holds``) once a modal NX
         dialog has held this very call for DIALOG_ANSWER_SECONDS. The bridge request is
         left to finish in the background (its late answer is dropped): closing it would
-        not free NX, and the receipt keeps the call's real outcome."""
+        not free NX, and the receipt keeps the call's real outcome. An answer that comes
+        during the last look is returned. The host runs a read beside a dialog that is
+        already open, so a read ignores the dialogs open before it was sent."""
+        before: frozenset = frozenset()
+        if spec.effect == "read":
+            before = await asyncio.to_thread(self._dialogs_before)
         held: dict = {}
         task = asyncio.ensure_future(self._send(spec.name, params, held))
         seen: dict = {}
@@ -1243,8 +1248,12 @@ class CatalogueProxy:
                 done, _ = await asyncio.wait({task}, timeout=DIALOG_LOOK_SECONDS)
                 if done:
                     return task.result()
-                error = await asyncio.to_thread(self._dialog_holds, spec, operation_id, seen)
+                error = await asyncio.to_thread(
+                    self._dialog_holds, spec, operation_id, seen, before
+                )
                 if error is not None:
+                    if task.done():  # NX answered while the sidecar looked
+                        return task.result()
                     task.add_done_callback(_dropped)
                     self._release(held)
                     raise error
@@ -1252,12 +1261,42 @@ class CatalogueProxy:
             task.cancel()  # the MCP request was cancelled: close the bridge request too
             raise
 
-    def _dialog_holds(self, spec, operation_id, seen: dict) -> NXError | None:
+    @staticmethod
+    def _open_dialogs(pid, beat) -> list[tuple[Any, dict]]:
+        """``(window handle, row)`` of each modal NX dialog open now: seen from outside NX,
+        else the host's own ``blocked_by_dialog`` in its heartbeat ``beat``."""
+        from nx_mcp.host import dialogs
+
+        found: list[tuple[Any, dict]] = []
+        if dialogs.process_alive(pid):
+            found = [(d.hwnd, d.row()) for d in dialogs.scan(pid, host_disabled=dialogs.ANY_OWNER)]
+        own = (beat or {}).get("blocked_by_dialog")
+        if not found and isinstance(own, dict) and own.get("title"):
+            found = [(own.get("hwnd"), {k: own.get(k) for k in ("title", "text", "buttons")})]
+        return found
+
+    def _dialogs_before(self) -> frozenset:
+        """Window handles of the modal NX dialogs open now (a read is about to be sent).
+        Never raises (a diagnostic never fails the call)."""
+        from nx_mcp.host import heartbeat
+
+        try:
+            pid = getattr(self._descriptor(), "pid", None)
+            root = getattr(self.workspace, "root", None)
+            beat = heartbeat.heartbeat_for(root, pid) if root is not None else None
+            return frozenset(hwnd for hwnd, _ in self._open_dialogs(pid, beat))
+        except Exception:
+            return frozenset()
+
+    def _dialog_holds(
+        self, spec, operation_id, seen: dict, before: frozenset = frozenset()
+    ) -> NXError | None:
         """NX_MODAL_DIALOG_OPEN when NX's heartbeat says it runs this call (its
         operation_id; a read: its tool) and a modal NX dialog (seen from outside NX, or
         the host's own ``blocked_by_dialog``) has been open DIALOG_ANSWER_SECONDS since
         ``seen`` first saw it, else None. ``seen`` maps each dialog to when it was first
-        seen and is updated. Never raises (a diagnostic never fails the call)."""
+        seen and is updated; dialogs whose window handle is in ``before`` do not count.
+        Never raises (a diagnostic never fails the call)."""
         from nx_mcp.host import dialogs, heartbeat
 
         root = getattr(self.workspace, "root", None)
@@ -1277,12 +1316,7 @@ class CatalogueProxy:
             )
             if not ours:
                 return None
-            rows = []
-            if dialogs.process_alive(pid):
-                rows = [d.row() for d in dialogs.scan(pid, host_disabled=dialogs.ANY_OWNER)]
-            own = (beat or {}).get("blocked_by_dialog")
-            if not rows and isinstance(own, dict) and own.get("title"):
-                rows = [{k: own.get(k) for k in ("title", "text", "buttons")}]
+            rows = [row for hwnd, row in self._open_dialogs(pid, beat) if hwnd not in before]
         except Exception:
             return None
         now = time.monotonic()

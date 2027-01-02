@@ -79,7 +79,8 @@ NOT_ENGLISH = (
 # Chinese CAD terms an agent working for a Chinese-speaking engineer types, in the English
 # words the catalogue uses. Tool text is English: without these a Chinese query matched no
 # word ("钣金" found nothing of sheet metal). Longest terms are replaced first ("折弯半径"
-# before "折弯").
+# before "折弯"): a common term that contains a shorter one of another meaning needs its own
+# entry ("圆柱" is a cylinder, never "圆", a circle).
 # fmt: off
 CJK_TERMS = {
     "钣金": "sheet metal", "折弯": "bend", "弯边": "flange", "翻边": "flange",
@@ -87,7 +88,9 @@ CJK_TERMS = {
     "冲筋": "bead", "加强筋": "rib bead", "凹坑": "dimple", "百叶窗": "louver",
     "止裂槽": "relief", "折弯半径": "bend radius", "草图": "sketch", "圆弧": "arc",
     "圆角": "fillet", "倒角": "chamfer", "直线": "line", "折线": "polyline",
-    "样条": "spline", "圆": "circle", "矩形": "rectangle", "槽": "slot",
+    "样条": "spline", "圆": "circle", "圆柱": "cylinder", "圆锥": "cone", "圆环": "torus",
+    "圆管": "tube", "椭圆": "ellipse", "倒圆": "fillet", "倒圆角": "fillet",
+    "圆形阵列": "circular pattern", "圆周阵列": "circular pattern", "矩形": "rectangle", "槽": "slot",
     "拉伸": "extrude", "旋转": "revolve", "扫掠": "sweep", "放样": "loft",
     "抽壳": "shell", "孔": "hole", "螺纹": "thread", "阵列": "pattern", "镜像": "mirror",
     "拔模": "draft", "布尔": "unite subtract", "求和": "unite", "求差": "subtract",
@@ -95,6 +98,7 @@ CJK_TERMS = {
     "装配": "assembly", "组件": "component", "约束": "constraint", "爆炸": "explode",
     "干涉": "interference", "检查": "check", "间隙": "clearance", "测量": "measure", "距离": "distance",
     "质量": "mass", "重心": "centre gravity", "截面": "section", "剖面": "section",
+    "剖面线": "hatch", "剖视图": "section view",
     "工程图": "drawing", "图纸": "drawing", "视图": "view", "尺寸": "dimension",
     "标注": "annotation", "公差": "tolerance", "明细表": "parts list", "截图": "capture",
     "颜色": "appearance colour", "隐藏": "hide", "显示": "show", "零件": "part",

@@ -800,8 +800,34 @@ async def test_find_searches_chinese_cad_terms_as_english(tmp_path, every_tool):
     ]
 
 
+@pytest.mark.parametrize(
+    ("term", "tool"),
+    [
+        ("圆柱", "nx_create_primitive"),
+        ("圆锥", "nx_create_primitive"),
+        ("圆环", "nx_create_implicit_body"),
+        ("圆管", "nx_create_tube"),
+        ("椭圆", "nx_create_general_conic"),
+        ("倒圆", "nx_create_blend"),
+        ("倒圆角", "nx_create_blend"),
+        ("圆形阵列", "nx_create_pattern"),
+        ("圆周阵列", "nx_create_pattern"),
+        ("剖面线", "nx_create_hatch"),
+        ("剖视图", "nx_create_section_view"),
+    ],
+)
+async def test_a_chinese_term_is_not_searched_as_a_shorter_one_inside_it(
+    tmp_path, every_tool, term, tool
+):
+    """ "圆柱" (cylinder) was searched as "圆" (circle)."""
+    data = body(await server(tmp_path).call_tool("nx_find_tools", {"query": term}))["data"]
+    assert data["tools"][0]["name"] == tool and "language" not in data
+
+
 def test_translate_replaces_the_longest_term_first():
     assert gateways.translate("折弯半径") == ("bend radius", [])
+    assert gateways.translate("圆柱") == ("cylinder", [])
+    assert gateways.translate("圆柱 圆") == ("cylinder circle", [])
     assert gateways.translate("sheet metal") == ("sheet metal", [])
     assert gateways.translate("钣金 外星人") == ("sheet metal", ["外星人"])
 

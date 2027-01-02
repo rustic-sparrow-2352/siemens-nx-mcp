@@ -1159,10 +1159,14 @@ other name lists are deleted. What holds today:
   knows by its title (`KNOWN_DIALOGS`: Large Sketch Performance, Error During Update, Sheet
   Metal, Heartbeat Failure, License Not Available) is named with what it is and its own
   hint. While one blocks NX every queued and new call is answered at once with
-  `NX_MODAL_DIALOG_OPEN` (in development mode the running call too); a dialog an agent
-  call opened that nobody answered for 20 s (`ALERT_SECONDS`) is flagged on the panel (an
-  alert line and the title) and in the activity log, and NX's taskbar button flashes,
-  again every 120 s while it stays open. A failed
+  `NX_MODAL_DIALOG_OPEN`. The running call is answered too, outcome `unknown` (a read:
+  `not_applicable`), while it goes on in NX: in development mode at once by the host,
+  otherwise by the sidecar (`sidecar/proxy.py` `_send_watched`), which looks every 3 s and
+  answers once the dialog has held the call for 15 s (`DIALOG_ANSWER_SECONDS`). A dialog
+  that was open before a read was sent does not hold that read: the sidecar ignores it.
+  A dialog an agent call opened that nobody answered for 20 s (`ALERT_SECONDS`) is flagged
+  on the panel (an alert line and the title) and in the activity log, and NX's taskbar
+  button flashes, again every 120 s while it stays open. A failed
   `nx_dev_python` snippet is undone and the display and work parts it started with return;
   a snippet that changed nothing (objects, loaded parts, modified flags) deletes its mark,
   leaves no undo-history entry and reports `not_applicable`.

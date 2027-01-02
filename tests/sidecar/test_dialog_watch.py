@@ -181,11 +181,63 @@ async def test_another_call_held_by_the_dialog_is_not_this_one(tmp_path, monkeyp
     assert not result.isError
 
 
-async def test_a_read_held_by_a_dialog_is_answered_too(tmp_path, monkeypatch, nx):
-    beat(tmp_path, op=None, method="nx_list_parts")
+async def test_an_answer_during_the_last_look_is_returned(tmp_path, monkeypatch, nx):
+    # NX finished while the sidecar looked for the dialog: the result is known, not "unknown".
+    beat(tmp_path)
     nx.dialogs = [BOX]
     answered = asyncio.Event()
-    call, _ = held_until(answered, {"ok": True})
+    call, state = held_until(answered, {"ok": True, "tool": "nx_create_sketch_constraints"})
+    p = make(tmp_path, monkeypatch, call)
+    loop = asyncio.get_running_loop()
+    look = p._dialog_holds
+
+    def answered_meanwhile(*args):
+        error = look(*args)
+        if error is not None:
+            loop.call_soon_threadsafe(answered.set)
+            deadline = time.monotonic() + 5
+            while not state.finished and time.monotonic() < deadline:
+                time.sleep(0.01)
+            time.sleep(0.05)  # the bridge task itself ends just after
+        return error
+
+    monkeypatch.setattr(p, "_dialog_holds", answered_meanwhile)
+    tool = spec()
+    result = await p.call(tool, {**tool.example, "operation_id": OP}, detail="full")
+    assert state.finished
+    assert not result.isError and result.structuredContent["ok"]
+
+
+@pytest.mark.parametrize("recorded", [False, True], ids=["seen from outside", "host record"])
+async def test_a_read_ignores_a_dialog_open_before_it_was_sent(tmp_path, monkeypatch, nx, recorded):
+    # The host runs reads beside an open dialog: a long read is not held by it.
+    blocked = {**BOX.row(), "hwnd": BOX.hwnd} if recorded else None
+    beat(tmp_path, op=None, method="nx_list_parts", blocked=blocked)
+    nx.dialogs = [] if recorded else [BOX]
+    answered = asyncio.Event()
+    call, _ = held_until(answered, {"ok": True, "tool": "nx_list_parts"})
+    p = make(tmp_path, monkeypatch, call)
+
+    async def later():
+        await asyncio.sleep(0.8)  # well past the answer time
+        answered.set()
+
+    helper = asyncio.ensure_future(later())
+    result = await p.call(spec("nx_list_parts"), {}, detail="full")
+    await helper
+    assert not result.isError and result.structuredContent["ok"]
+
+
+async def test_a_read_held_by_a_dialog_is_answered_too(tmp_path, monkeypatch, nx):
+    beat(tmp_path, op=None, method="nx_list_parts")
+    nx.dialogs = [dialogs.Dialog(5, BOX.title, BOX.text)]  # the same box, answered meanwhile
+    answered = asyncio.Event()
+    wait, _ = held_until(answered, {"ok": True})
+
+    async def call(method, params):
+        nx.dialogs = [BOX]  # opens once the read was sent
+        return await wait(method, params)
+
     p = make(tmp_path, monkeypatch, call)
     body = (await p.call(spec("nx_list_parts"), {}, detail="full")).structuredContent
     answered.set()
